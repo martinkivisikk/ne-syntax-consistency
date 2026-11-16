@@ -101,3 +101,29 @@ def test_merge_support_tables_matches_support_table():
     )
     merged = merge_support_tables([support_table(spans[:3]), support_table(spans[3:])])
     pd.testing.assert_frame_equal(merged, support_table(spans))
+
+
+def test_sample_by_roots_strata_and_weights():
+    import pandas as pd
+
+    from ne_syntax_consistency.spans import root_stratum, sample_by_roots
+
+    assert [root_stratum(n) for n in (2, 3, 4, 7)] == ["2", "3", "4+", "4+"]
+    rows = []
+    for i in range(30):  # ORG, 2 roots, 3 distinct texts
+        rows.append(("ORG", "ORG + ORG", 2, f"t{i % 3}"))
+    for i in range(5):
+        rows.append(("ORG", "ORG + ORG + ORG", 3, f"u{i}"))
+        rows.append(("ORG", "ORG + ORG + ORG + ORG", 4, f"v{i}"))
+        rows.append(("ORG", "ORG + ORG + ORG + ORG + ORG", 5, f"w{i}"))
+        rows.append(("PER", "PER", 1, f"s{i}"))  # single root: left out
+    spans = pd.DataFrame(rows, columns=["nertag", "pattern", "n_roots", "ne_text"])
+    out = sample_by_roots(spans, n=4, seed=1)
+    assert out["stratum"].tolist() == ["2"] * 3 + ["3"] * 4 + ["4+"] * 4
+    assert set(out["nertag"]) == {"ORG"}
+    two = out[out["stratum"] == "2"]
+    assert two["ne_text"].nunique() == 3  # distinct texts only
+    assert (two["ne_text_count"] == 10).all() and (two["stratum_size"] == 30).all()
+    assert (out[out["stratum"] == "4+"]["stratum_size"] == 10).all()
+    assert out.loc[out["stratum"] == "3", "support"].eq(5).all()
+    assert out.equals(sample_by_roots(spans, n=4, seed=1))

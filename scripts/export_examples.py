@@ -11,11 +11,19 @@ the same seed) and loads only those sentences from data/<sentences>.
 ne_text_count is the number of the pattern's spans with that text, for weighting
 labels back to span level.
 
-Writes results/span_trees/examples_<label>_<name>.csv, one row per example,
+Writes results/span_trees/examples_<label>_<name>.csv (or --out), one row per example,
 ordered by type, pattern rank and draw, with empty columns for labelling:
 ne (ok / type / boundary / not_ne / unclear: is the span a correct NE with the
 correct type?), ne_fix (the correct type or span) and note. The parse is not
 labelled. The span is marked [[...]] in `sentence`.
+
+--by-roots draws multi-root spans instead (stratified by NE type x number of
+roots 2 / 3 / 4+, --n per stratum, see ne_syntax_consistency.spans.sample_by_roots)
+into results/span_trees/examples_multiroot_<label>_<name>.csv, with the extra
+columns stratum, n_roots, stratum_size (for weighting) and the label column
+cause (why the span has several roots; see labelling_guidelines.md):
+
+    uv run python scripts/export_examples.py --by-roots --n 15
 """
 
 import argparse
@@ -24,7 +32,12 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 
-from ne_syntax_consistency.spans import LABELS, sample_examples, top_patterns
+from ne_syntax_consistency.spans import (
+    LABELS,
+    sample_by_roots,
+    sample_examples,
+    top_patterns,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "span_trees"
@@ -74,25 +87,50 @@ def main() -> None:
     )
     parser.add_argument("--min-support", type=int, default=10)
     parser.add_argument("--top", type=int, default=10, help="patterns per NE type")
-    parser.add_argument("--n", type=int, default=4, help="examples per pattern")
+    parser.add_argument(
+        "--n",
+        type=int,
+        default=4,
+        help="examples per pattern (--by-roots: per stratum)",
+    )
+    parser.add_argument(
+        "--by-roots",
+        action="store_true",
+        help="multi-root spans stratified by type x number of roots",
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
         "--uniform", action="store_true", help="allow repeated span texts"
     )
+    parser.add_argument(
+        "--out", help="output file name in results/span_trees (default: see above)"
+    )
     args = parser.parse_args()
 
     stem = RESULTS / f"span_trees_{args.label}_{args.name}"
-    table = pd.concat(
-        [pd.read_csv(f"{stem}.csv"), pd.read_csv(f"{stem}_rare.csv")],
-        ignore_index=True,
-    )
-    spans = pq.read_table(
-        f"{stem}_spans.parquet",
-        columns=["text_id", "ne_index", "nertag", "pattern", "ne_text", "ext_deprel"],
-        read_dictionary=["nertag", "pattern"],
-    ).to_pandas()
-    top = top_patterns(table, args.min_support, args.top)
-    examples = sample_examples(spans, top, args.n, args.seed, distinct=not args.uniform)
+    columns = ["text_id", "ne_index", "nertag", "pattern", "ne_text", "ext_deprel"]
+    if args.by_roots:
+        spans = pq.read_table(
+            f"{stem}_spans.parquet",
+            columns=[*columns, "n_roots", "n_words"],
+            read_dictionary=["nertag", "pattern"],
+            filters=[("n_roots", ">=", 2)],
+        ).to_pandas()
+        examples = sample_by_roots(spans, args.n, args.seed, distinct=not args.uniform)
+    else:
+        table = pd.concat(
+            [pd.read_csv(f"{stem}.csv"), pd.read_csv(f"{stem}_rare.csv")],
+            ignore_index=True,
+        )
+        spans = pq.read_table(
+            f"{stem}_spans.parquet",
+            columns=columns,
+            read_dictionary=["nertag", "pattern"],
+        ).to_pandas()
+        top = top_patterns(table, args.min_support, args.top)
+        examples = sample_examples(
+            spans, top, args.n, args.seed, distinct=not args.uniform
+        )
 
     sentences = {
         s["text_id"]: s
@@ -108,35 +146,41 @@ def main() -> None:
     out = pd.concat([examples.reset_index(drop=True), context], axis=1)
     out["nertag"] = out["nertag"].astype(str)
     out["pattern"] = out["pattern"].astype(str)
-    out = out.assign(ne="", ne_fix="", note="")[
-        [
-            "nertag",
-            "rank",
-            "pattern",
-            "support",
-            "share_of_type",
-            "text_id",
-            "ne_index",
-            "ne_text",
-            "ne_text_count",
-            "ext_deprel",
-            "root_heads",
-            "span_arcs",
-            "other_nes",
-            "sentence",
-            "ne",
-            "ne_fix",
-            "note",
-        ]
+    context_columns = [
+        "text_id",
+        "ne_index",
+        "ne_text",
+        "ne_text_count",
+        "ext_deprel",
+        "root_heads",
+        "span_arcs",
+        "other_nes",
+        "sentence",
     ]
-    out = out.sort_values(["nertag", "rank"], kind="stable")
+    if args.by_roots:
+        # already ordered by type and stratum, random within a stratum
+        out = out.assign(ne="", ne_fix="", cause="", note="")[
+            ["nertag", "stratum", "n_roots", "stratum_size", "pattern", "support"]
+            + context_columns
+            + ["n_words", "ne", "ne_fix", "cause", "note"]
+        ]
+        default = f"examples_multiroot_{args.label}_{args.name}.csv"
+    else:
+        out = out.assign(ne="", ne_fix="", note="")[
+            ["nertag", "rank", "pattern", "support", "share_of_type"]
+            + context_columns
+            + ["ne", "ne_fix", "note"]
+        ]
+        out = out.sort_values(["nertag", "rank"], kind="stable")
+        default = f"examples_{args.label}_{args.name}.csv"
 
-    path = RESULTS / f"examples_{args.label}_{args.name}.csv"
+    path = RESULTS / (args.out or default)
     if path.exists():
         raise SystemExit(f"{path} exists; move it first so labels are not overwritten")
     out.to_csv(path, index=False)
     print(f"{len(out)} examples ({out['pattern'].nunique()} patterns) -> {path}")
-    print(out.groupby("nertag").size().to_string())
+    by = ["nertag", "stratum"] if args.by_roots else "nertag"
+    print(out.groupby(by).size().to_string())
 
 
 if __name__ == "__main__":

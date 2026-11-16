@@ -167,3 +167,52 @@ def sample_examples(
             )
         )
     return pd.concat(examples, ignore_index=True)
+
+
+ROOT_STRATA = ("2", "3", "4+")
+
+
+def root_stratum(n_roots: int) -> str:
+    """Stratum of a multi-root span by its number of roots: "2", "3" or "4+"."""
+    if n_roots < 2:
+        raise ValueError("single-root spans have no root stratum")
+    return str(n_roots) if n_roots < 4 else "4+"
+
+
+def sample_by_roots(
+    spans: pd.DataFrame, n: int, seed: int, distinct: bool = True
+) -> pd.DataFrame:
+    """Up to n random multi-root spans per (nertag, root stratum).
+
+    Strata are the span's NE type x number of roots (2, 3, 4+); single-root
+    spans are left out. Within a stratum spans are drawn uniformly, so common
+    shapes (e.g. `ORG + ORG`) get most examples. With distinct=True each span
+    text is drawn at most once per stratum (as in sample_examples).
+    stratum_size is the number of spans in the stratum, to weight labels back
+    to span level (weight = stratum_size / examples drawn); ne_text_count is the
+    number of the stratum's spans with that text; support is the pattern's
+    number of spans of that type.
+    """
+    multi = spans[spans["n_roots"] >= 2].assign(
+        stratum=lambda d: d["n_roots"].map(root_stratum)
+    )
+    support = multi.groupby(["nertag", "pattern"], observed=True).size()
+    examples = []
+    for (nertag, stratum), m in multi.groupby(["nertag", "stratum"], observed=True):
+        counts = m["ne_text"].value_counts()
+        shuffled = m.sample(frac=1, random_state=seed)
+        drawn = (shuffled.drop_duplicates("ne_text") if distinct else shuffled).head(n)
+        examples.append(
+            drawn.assign(
+                stratum_size=len(m),
+                ne_text_count=drawn["ne_text"].map(counts).to_numpy(),
+                support=[support[(nertag, p)] for p in drawn["pattern"]],
+            )
+        )
+    order = {s: i for i, s in enumerate(ROOT_STRATA)}
+    out = pd.concat(examples, ignore_index=True)
+    return out.sort_values(
+        ["nertag", "stratum"],
+        key=lambda c: c.map(order) if c.name == "stratum" else c,
+        kind="stable",
+    ).reset_index(drop=True)
