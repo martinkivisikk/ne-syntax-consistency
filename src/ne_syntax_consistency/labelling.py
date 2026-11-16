@@ -5,6 +5,9 @@ widget (notebooks/05_labelling.ipynb): each row shows the sentence's dependency
 diagram with the span highlighted, and the ne, ne_fix and note fields. Every
 saved row is written to the CSV at once (atomically), so the notebook can be
 closed at any time and resumes at the first unlabelled row.
+
+Multi-root example files (scripts/export_examples.py --by-roots) have a fourth
+label column, cause: why the span's words form several trees (CAUSES).
 """
 
 import os
@@ -17,6 +20,11 @@ import pyarrow.parquet as pq
 CODES = ("ok", "type", "boundary", "not_ne", "unclear")
 TYPES = ("PER", "LOC", "ORG")
 LABEL_COLUMNS = ("ne", "ne_fix", "note")
+CAUSE = "cause"
+# why a multi-root span has several roots (see labelling_guidelines.md)
+CAUSES = ("ne", "parse", "both", "unclear")
+# ne values that keep the span's boundaries: the words are one name
+_SAME_SPAN = ("ok", "type")
 CHECK = "CHECK: "
 SENTENCE_COLUMNS = [
     "text_id",
@@ -33,7 +41,11 @@ _PUNCT = re.compile(r"^[^\w]+$")
 
 def load_labels(path: Path) -> pd.DataFrame:
     """The examples CSV with the label columns as strings ("" = empty)."""
-    df = pd.read_csv(path, dtype={c: str for c in LABEL_COLUMNS}, keep_default_na=False)
+    df = pd.read_csv(
+        path,
+        dtype={c: str for c in (*LABEL_COLUMNS, CAUSE)},
+        keep_default_na=False,
+    )
     missing = [c for c in LABEL_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"{path} has no column(s) {missing}")
@@ -61,8 +73,19 @@ def join_note(check: bool, text: str) -> str:
     return (CHECK + text).strip() if check else text
 
 
-def problem(ne: str | None, ne_fix: str, note: str, nertag: str) -> str | None:
-    """Why a label cannot be saved under the guidelines, or None if it can."""
+def label_columns(df: pd.DataFrame) -> tuple[str, ...]:
+    """The label columns of this file: ne, ne_fix, note (+ cause if present)."""
+    return (*LABEL_COLUMNS, CAUSE) if CAUSE in df.columns else LABEL_COLUMNS
+
+
+def problem(
+    ne: str | None, ne_fix: str, note: str, nertag: str, cause: str | None = ""
+) -> str | None:
+    """Why a label cannot be saved under the guidelines, or None if it can.
+
+    cause="" means the file has no cause column (single-root examples); None
+    means it has one but nothing is chosen.
+    """
     ne_fix = ne_fix.strip()
     if ne not in CODES:
         return "choose an ne value"
@@ -78,6 +101,14 @@ def problem(ne: str | None, ne_fix: str, note: str, nertag: str) -> str | None:
         return f"{ne}: ne_fix must be empty"
     if ne in ("not_ne", "unclear") and not split_note(note)[1].strip():
         return f"{ne}: give a short reason in note"
+    if cause == "":
+        return None
+    if cause not in CAUSES:
+        return "choose a cause"
+    if ne in _SAME_SPAN and cause not in ("parse", "unclear"):
+        return f"{ne}: the span is one name, so cause is parse (or unclear)"
+    if ne == "boundary" and cause == "parse":
+        return "boundary: the span is wrong, so cause is ne or both"
     return None
 
 
@@ -135,6 +166,19 @@ class Labeller:
         self.ne_fix = w.Text(description="ne_fix", layout=w.Layout(width="70%"))
         self.note = w.Text(description="note", layout=w.Layout(width="70%"))
         self.check = w.Checkbox(description="CHECK (borderline)", indent=False)
+        self.columns = label_columns(df)
+        self.cause = w.ToggleButtons(
+            options=CAUSES,
+            value=None,
+            description="cause",
+            tooltips=[
+                "the span is wrong; the correct span(s) would not be split",
+                "the words are one name; the parser did not connect them",
+                "the span is wrong and the corrected span is still split",
+                "cannot decide",
+            ],
+            style={"button_width": "90px"},
+        )
         self.message = w.HTML()
         self.prev_button = w.Button(description="◀ prev", layout=w.Layout(width="90px"))
         self.next_button = w.Button(description="save ▶ next", button_style="primary")
@@ -159,6 +203,7 @@ class Labeller:
                 self.diagram,
                 self.ne,
                 self.ne_fix,
+                *([self.cause] if CAUSE in self.columns else []),
                 w.HBox([self.note, self.check]),
                 self.message,
                 w.HBox(
@@ -191,13 +236,17 @@ class Labeller:
     def _save(self) -> bool:
         row = self.df.loc[self.i]
         note = join_note(self.check.value, self.note.value)
-        why = problem(self.ne.value, self.ne_fix.value, note, row["nertag"])
+        has_cause = CAUSE in self.columns
+        cause = self.cause.value if has_cause else ""
+        why = problem(self.ne.value, self.ne_fix.value, note, row["nertag"], cause)
         if why:
             self.message.value = f'<b style="color:#c0392b">Not saved: {why}</b>'
             return False
         new = (self.ne.value, self.ne_fix.value.strip(), note)
-        if tuple(row[c] for c in LABEL_COLUMNS) != new:
-            for c, v in zip(LABEL_COLUMNS, new):
+        if has_cause:
+            new = (*new, cause)
+        if tuple(row[c] for c in self.columns) != new:
+            for c, v in zip(self.columns, new):
                 self.df.at[self.i, c] = v
             save_labels(self.df, self.path)
         return True
@@ -208,7 +257,9 @@ class Labeller:
         row = self.df.loc[self.i]
         if change["new"] == "boundary" and not self.ne_fix.value:
             self.ne_fix.value = boundary_suggestion(row["ne_text"], row["nertag"])
-        elif change["new"] in ("ok", "not_ne", "unclear") and change["old"] in (
+        if change["new"] in _SAME_SPAN and self.cause.value is None:
+            self.cause.value = "parse"
+        if change["new"] in ("ok", "not_ne", "unclear") and change["old"] in (
             "type",
             "boundary",
         ):
@@ -242,10 +293,14 @@ class Labeller:
 
         row = self.df.loc[self.i]
         done = int((self.df["ne"] != "").sum())
+        where = (
+            f"{row['nertag']} {row['n_roots']} roots"
+            if "n_roots" in row
+            else f"{row['nertag']} pattern #{row['rank']}"
+        )
         self.progress.value = (
             f"<b>row {self.i + 1} / {len(self.df)}</b> · labelled {done} · "
-            f"{row['nertag']} pattern #{row['rank']} <code>"
-            f"{html.escape(str(row['pattern']))}</code> "
+            f"{where} <code>{html.escape(str(row['pattern']))}</code> "
             f"(support {row['support']})"
         )
         sentence = html.escape(str(row["sentence"]))
@@ -257,7 +312,8 @@ class Labeller:
         self.info.value = (
             f"<div style='font-size:1.1em;margin:6px 0'>"
             f"<b>{html.escape(str(row['ne_text']))}</b> = {row['nertag']} "
-            f"<span style='color:gray'>({row['ne_text_count']}× in this pattern, "
+            f"<span style='color:gray'>({row['ne_text_count']}× in this "
+            f"{'stratum' if 'stratum' in row else 'pattern'}, "
             f"text_id {row['text_id']})</span></div>"
             f"<div style='margin:6px 0'>{sentence}</div>"
             f"<div style='color:gray'>other NEs: "
@@ -270,6 +326,8 @@ class Labeller:
         self.ne_fix.value = row["ne_fix"]
         self.note.value = note
         self.check.value = check
+        if CAUSE in self.columns:
+            self.cause.value = row[CAUSE] or None
         self.goto.value = self.i + 1
         self.message.value = (
             "<b style='color:#27ae60'>all rows labelled</b>"

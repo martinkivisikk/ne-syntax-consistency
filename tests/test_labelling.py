@@ -50,3 +50,30 @@ def test_save_and_load_keep_empty_labels(tmp_path):
     assert back["note"].tolist() == ["", ""]
     assert first_unlabelled(back) == 1
     assert not (tmp_path / "ex.csv.tmp").exists()
+
+
+def test_problem_checks_cause_only_in_multiroot_files():
+    # no cause column: cause is not asked for
+    assert problem("ok", "", "", "PER") is None
+    # cause column, nothing chosen
+    assert problem("ok", "", "", "PER", None) == "choose a cause"
+    assert problem("ok", "", "", "PER", "parse") is None
+    assert problem("ok", "", "", "PER", "ne") is not None  # one name: not an NE split
+    assert problem("type", "LOC", "", "PER", "both") is not None
+    assert problem("boundary", "[[A]] PER / [[B]] PER", "", "PER", "ne") is None
+    assert problem("boundary", "[[A]] PER", "", "PER", "both") is None
+    assert problem("boundary", "[[A]] PER", "", "PER", "parse") is not None
+    assert problem("not_ne", "", "outside tagset: album", "PER", "parse") is None
+    assert problem("unclear", "", "foreign", "PER", "unclear") is None
+
+
+def test_cause_column_roundtrip(tmp_path):
+    from ne_syntax_consistency.labelling import label_columns
+
+    path = tmp_path / "ex.csv"
+    df = pd.DataFrame({"ne": ["ok"], "ne_fix": [""], "cause": ["parse"], "note": [""]})
+    save_labels(df, path)
+    back = load_labels(path)
+    assert label_columns(back) == ("ne", "ne_fix", "note", "cause")
+    assert back["cause"].tolist() == ["parse"]
+    assert label_columns(back.drop(columns="cause")) == ("ne", "ne_fix", "note")
