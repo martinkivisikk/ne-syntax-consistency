@@ -4,11 +4,11 @@
     uv run python scripts/export_multiroot.py data/sample_200000_s1.parquet --per-type 10
 
 A span is multi-root when more than one of its words has its head outside the
-span (same definition as n_roots in notebooks/02_ne_inspection.py and
+span (same definition as n_roots in notebooks/02_ne_inspection.ipynb and
 spans.span_tree). Writes results/multiroot/multiroot_<sample>.csv with all of them, or
 with --per-type N a random sample of N spans per NE type (--seed) to
 results/multiroot/multiroot_<sample>_n<N>_s<seed>.csv. Each row has the span in context
-([[...]] in `sentence`), its patterns as in notebooks/04_span_trees.py, and
+([[...]] in `sentence`), its patterns as in notebooks/04_span_trees.ipynb, and
 empty columns to fill in:
 
     label       ok           NE and syntax both correct, the span is legitimately
