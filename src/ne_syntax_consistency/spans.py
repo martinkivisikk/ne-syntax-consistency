@@ -146,7 +146,7 @@ def sample_examples(
     without replacement (frequent names appear once, next to rare ones).
     ne_text_count is the number of the pattern's spans with that text, to
     weight labels back to span level. With distinct=False, spans are drawn uniformly. The same
-    arguments give the same examples (the export script and notebook 04 agree).
+    arguments give the same examples (the export script and notebook 03 agree).
     """
     examples = []
     for p in top.itertuples():

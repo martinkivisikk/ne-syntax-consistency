@@ -1,4 +1,4 @@
-"""Place-term lists in data/place_terms/ (one lemma per line), built in notebooks/08_place_terms.
+"""Place-term lists in data/place_terms/ (one lemma per line), built in notebooks/06_place_terms.
 
 - geo-terms.txt: natural features, the original list (never edited here)
 - geo-terms-extra.txt: natural features found in the corpus, not in geo-terms.txt

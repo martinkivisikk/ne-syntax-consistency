@@ -27,22 +27,22 @@ head) and two corpus features, and assigns each span one rule-based subgroup:
 
 GEO is, with `--geo lists` (default), the union of the place-term lists in data/place_terms/
 (geo-terms.txt, geo-terms-extra.txt, admin-terms.txt, street-terms.txt; see
-`ne_syntax_consistency.place_terms` and notebooks/08_place_terms), or with
+`ne_syntax_consistency.place_terms` and notebooks/06_place_terms), or with
 `--geo hand` the hand-made GENERIC_HAND set the 16 Nov subgroups were built with.
 
-Outputs (--out, default results/pattern_subgroups/):
+Outputs (--out, default results/loc_loc/subgroups/):
 - loc_loc_spans.parquet: one row per span, features + `group`
 - loc_loc_subgroups.csv: size and most frequent texts per subgroup
 - examples_loc_loc_subgroups.csv: --n examples per subgroup in random order, for
-  notebook 05 (no subgroup column, so labelling stays blind); the subgroup of
+  notebook 04 (no subgroup column, so labelling stays blind); the subgroup of
   each row is in examples_loc_loc_subgroups_key.csv. Refuses to overwrite;
   `--no-sample` skips it.
 
     uv run python scripts/loc_loc_subgroups.py            # ~5 min
-    uv run python scripts/loc_loc_subgroups.py --no-sample --out results/pattern_subgroups_lists
+    uv run python scripts/loc_loc_subgroups.py --no-sample --out results/loc_loc/subgroups_lists
 
 Writing the spans with `--no-sample` into the default directory replaces the
-spans and sizes that notebook 07 weights the 17 Nov labels with; use --out.
+spans and sizes that notebook 05 weights the 17 Nov labels with; use --out.
 """
 
 import argparse
@@ -58,9 +58,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SPANS = ROOT / "results/span_trees/span_trees_type_full_nochat_spans.parquet"
 LABELLED = [
     ROOT / "results/span_trees/examples_type_full_nochat.csv",
-    ROOT / "results/span_trees/examples_multiroot_type_full_nochatcopy.csv",
+    ROOT / "results/span_trees/examples_multiroot_type_full_nochat.csv",
 ]
-OUT = ROOT / "results/pattern_subgroups"
+OUT = ROOT / "results/loc_loc/subgroups"
 PATTERN = "LOC + LOC"
 COLS = [
     "text_id",

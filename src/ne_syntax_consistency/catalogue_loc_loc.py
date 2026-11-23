@@ -1,7 +1,9 @@
 """Catalogue entries of the `LOC + LOC` pattern (two-word LOC, both words roots).
 
-The masks run on `results/pattern_subgroups/loc_loc_spans.parquet` (from
-scripts/loc_loc_subgroups.py); the subgroup rules are in that script's docstring.
+The masks run on a span table from scripts/loc_loc_subgroups.py (the subgroup
+rules are in that script's docstring): scripts/export_catalogue.py and
+scripts/catalogue_sample.py both use the run with the place-term lists
+(`results/loc_loc/subgroups_lists/loc_loc_spans.parquet`).
 Scheme words: `Name` a capitalised name word, `GEO` a generic place noun
 (`vald`, `küla`, `linn`; the GEO lists in the script), `Noun` a lowercase noun,
 `Place` a place term from street-terms.txt or facility-terms.txt

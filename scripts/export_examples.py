@@ -6,7 +6,7 @@ Reads results/span_trees/span_trees_<label>_<name>{.csv,_rare.csv,_spans.parquet
 (from scripts/span_trees.py), takes the --top most frequent patterns per NE type
 with support >= --min-support, draws --n spans per pattern at random, at most
 one per distinct span text (--uniform: plain uniform draw; see
-ne_syntax_consistency.spans.sample_examples, the same draw as notebook 04 with
+ne_syntax_consistency.spans.sample_examples, the same draw as notebook 03 with
 the same seed) and loads only those sentences from data/<sentences>.
 ne_text_count is the number of the pattern's spans with that text, for weighting
 labels back to span level.

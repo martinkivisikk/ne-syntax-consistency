@@ -4,8 +4,8 @@
 
 Reads the entries in `ne_syntax_consistency.catalogue_loc_loc`, the spans of
 scripts/loc_loc_subgroups.py (--spans, default the run with the place-term lists
-in results/pattern_subgroups_lists/), the blind labels in results/pattern_subgroups/ and
-the example sentences from data/full, and writes results/catalogue/loc_loc.html:
+in results/loc_loc/subgroups_lists/), the blind labels in results/loc_loc/subgroups/ and
+the example sentences from data/full, and writes results/loc_loc/catalogue/loc_loc.html:
 a summary table, then one card per entry with the condition, problem, fix,
 generic before/after schemes, size, labelled error rate and real examples.
 """
@@ -23,10 +23,10 @@ from ne_syntax_consistency.labelling import load_sentences
 from ne_syntax_consistency.viz import record_svg
 
 ROOT = Path(__file__).resolve().parents[1]
-SUB = ROOT / "results/pattern_subgroups"  # labels (examples_loc_loc_*.csv)
+SUB = ROOT / "results/loc_loc/subgroups"  # labels (examples_loc_loc_*.csv)
 # spans grouped with the place-term lists (loc_loc_subgroups.py --out ...)
-SPANS = ROOT / "results/pattern_subgroups_lists/loc_loc_spans.parquet"
-OUT = ROOT / "results/catalogue/loc_loc.html"
+SPANS = ROOT / "results/loc_loc/subgroups_lists/loc_loc_spans.parquet"
+OUT = ROOT / "results/loc_loc/catalogue/loc_loc.html"
 
 CSS = """
 :root { color-scheme: light; }

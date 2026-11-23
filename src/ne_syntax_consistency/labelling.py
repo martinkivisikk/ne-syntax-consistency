@@ -1,7 +1,7 @@
 """Interactive labelling of NE examples (see labelling_guidelines.md).
 
 The CSV from scripts/export_examples.py is labelled row by row in a Jupyter
-widget (notebooks/05_labelling.ipynb): each row shows the sentence's dependency
+widget (notebooks/04_labelling.ipynb): each row shows the sentence's dependency
 diagram with the span highlighted, and the ne, ne_fix and note fields. Every
 saved row is written to the CSV at once (atomically), so the notebook can be
 closed at any time and resumes at the first unlabelled row.
