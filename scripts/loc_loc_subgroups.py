@@ -16,7 +16,7 @@ head) and two corpus features, and assigns each span one rule-based subgroup:
   B1 the second word is a capitalised word in such a case too (`Eestist Venemaale`),
   B2 the second word is capitalised and begins the next name (`Tallinnas Balti jaamas`),
   B3 the second word is lowercase (`Pirital mere ääres`, `Inglismaale külla`).
-- C*: the second word is a generic place noun (`vald`, `küla`, `Vabariik`):
+- C*: the second word is a generic place noun (GEO: `vald`, `küla`, `Vabariik`):
   C1 the first word is `conj` to an outside word (`Haanja ja [[Rõuge valla]]`),
   C2 any other attachment (`Saarepeedi valla [[Karula küla]]`).
 - D*: the second word is capitalised and not generic:
@@ -25,14 +25,24 @@ head) and two corpus features, and assigns each span one rule-based subgroup:
   (`[[USA Carnegie]] sihtasutuse`), D2 the rest.
 - E_other: everything else.
 
-Outputs (results/pattern_subgroups/):
+GEO is, with `--geo lists` (default), the union of the place-term lists in data/place_terms/
+(geo-terms.txt, geo-terms-extra.txt, admin-terms.txt, street-terms.txt; see
+`ne_syntax_consistency.place_terms` and notebooks/08_place_terms), or with
+`--geo hand` the hand-made GENERIC_HAND set the 16 Nov subgroups were built with.
+
+Outputs (--out, default results/pattern_subgroups/):
 - loc_loc_spans.parquet: one row per span, features + `group`
 - loc_loc_subgroups.csv: size and most frequent texts per subgroup
 - examples_loc_loc_subgroups.csv: --n examples per subgroup in random order, for
   notebook 05 (no subgroup column, so labelling stays blind); the subgroup of
-  each row is in examples_loc_loc_subgroups_key.csv. Refuses to overwrite.
+  each row is in examples_loc_loc_subgroups_key.csv. Refuses to overwrite;
+  `--no-sample` skips it.
 
     uv run python scripts/loc_loc_subgroups.py            # ~5 min
+    uv run python scripts/loc_loc_subgroups.py --no-sample --out results/pattern_subgroups_lists
+
+Writing the spans with `--no-sample` into the default directory replaces the
+spans and sizes that notebook 07 weights the 17 Nov labels with; use --out.
 """
 
 import argparse
@@ -42,6 +52,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from ne_syntax_consistency.gspan import _case
+from ne_syntax_consistency.place_terms import geo_terms
 
 ROOT = Path(__file__).resolve().parents[1]
 SPANS = ROOT / "results/span_trees/span_trees_type_full_nochat_spans.parquet"
@@ -67,8 +78,9 @@ COLS = [
 # p (partitive) and adt (short illative) are left out: often misanalysed genitives
 LOCAL_CASES = {"in", "el", "ill", "ad", "abl", "all", "ter", "es", "ab", "kom", "tr"}
 # generic heads of place names, lemma lowercased; from the lowercase second words
-# of this pattern with frequency >= 5, plus capitalised state words
-GENERIC = {
+# of this pattern with frequency >= 5, plus capitalised state words (16 Nov);
+# replaced by the place-term lists (--geo lists)
+GENERIC_HAND = {
     "vald",
     "küla",
     "linn",
@@ -166,6 +178,8 @@ def span_rows(s: dict, ne_indices: list[int]) -> list[dict]:
                 **root_features(s, heads, ne_of, b, "w2"),
                 "prev_word": w[a - 1] if a > 0 else "",
                 "next_word": w[b + 1] if b + 1 < len(w) else "",
+                "next_lemma": s["lemma"][b + 1] if b + 1 < len(w) else "",
+                "next_pos": s["pos"][b + 1] if b + 1 < len(w) else "",
                 # words outside the span that depend on a span word
                 "out_children": "; ".join(
                     f"{w[c]}-{s['deprel'][c]}->{w[heads[c]]}"
@@ -220,7 +234,7 @@ def corpus_features(d: pd.DataFrame) -> pd.DataFrame:
     return d.join(stats, on="ne_text")
 
 
-def group(r) -> str:
+def group(r, geo: set[str]) -> str:
     if (
         r.w1_deprel.startswith("flat")
         and r.w1_head_dist == -1
@@ -234,7 +248,7 @@ def group(r) -> str:
         if not r.w2[:1].isupper():
             return "B3_common_word"
         return "B1_two_places" if r.w2_case in LOCAL_CASES else "B2_next_name_start"
-    if r.w2_lemma.lower() in GENERIC:
+    if r.w2_lemma.lower() in geo:
         return "C1_generic_coord" if r.w1_deprel == "conj" else "C2_generic_other"
     if r.w2[:1].isupper():
         if r.text_n >= ONE_TREE_MIN_N and r.text_one_tree > 0.5:
@@ -291,23 +305,33 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--n", type=int, default=10, help="examples per subgroup")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--geo", choices=["lists", "hand"], default="lists")
+    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument(
+        "--no-sample", action="store_true", help="skip the labelling sample"
+    )
     args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    sample_path = OUT / "examples_loc_loc_subgroups.csv"
-    if sample_path.exists():
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    sample_path = out / "examples_loc_loc_subgroups.csv"
+    if not args.no_sample and sample_path.exists():
         raise SystemExit(f"{sample_path} exists (may hold labels); move it first")
+    geo = set(geo_terms()) if args.geo == "lists" else GENERIC_HAND
 
     spans = pd.read_parquet(SPANS, filters=[("pattern", "==", PATTERN)])
     d = corpus_features(extract(spans))
-    d["group"] = d.apply(group, axis=1)
-    d.to_parquet(OUT / "loc_loc_spans.parquet", index=False)
+    d["group"] = d.apply(group, axis=1, geo=geo)
+    d.to_parquet(out / "loc_loc_spans.parquet", index=False)
     table = summary(d)
-    table.to_csv(OUT / "loc_loc_subgroups.csv", index=False)
+    table.to_csv(out / "loc_loc_subgroups.csv", index=False)
     print(table[["group", "n_spans", "share", "n_texts"]].to_string(index=False))
+    if args.no_sample:
+        print(f"wrote {len(d)} spans to {out}")
+        return
 
     sample = labelling_sample(d, args.n, args.seed)
     sample[["text_id", "ne_index", "ne_text", "group"]].to_csv(
-        OUT / "examples_loc_loc_subgroups_key.csv", index=False
+        out / "examples_loc_loc_subgroups_key.csv", index=False
     )
     columns = [
         "nertag",
@@ -326,7 +350,7 @@ def main() -> None:
         "note",
     ]
     sample[columns].to_csv(sample_path, index=False)
-    print(f"wrote {len(d)} spans and {len(sample)} examples to {OUT}")
+    print(f"wrote {len(d)} spans and {len(sample)} examples to {out}")
 
 
 if __name__ == "__main__":
