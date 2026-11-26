@@ -11,7 +11,8 @@ wheels/
 
 .ipynb_checkpoints/
 .env
-data/
+data/*
+!data/place_terms/
 pgpass.txt
 *.parquet
 *.csv
