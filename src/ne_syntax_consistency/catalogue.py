@@ -183,6 +183,21 @@ def entry_stats(entry: Entry, spans: pd.DataFrame, labels: pd.DataFrame) -> dict
     }
 
 
+def entry_spans(entry: Entry, spans: pd.DataFrame) -> pd.DataFrame:
+    """Every span of `spans` the entry selects, with `entry`, `status` and
+    `fix` (the NE texts `entry.fix_nes` gives, joined by " | "; empty when the
+    entry has no automatic NE fix) in front."""
+    d = spans[entry.select(spans)]
+    fix = (
+        d.apply(lambda r: " | ".join(entry.fix_nes(r)), axis=1)
+        if (entry.fix_nes is not None and len(d))
+        else ""
+    )
+    out = d.assign(fix=fix, entry=entry.id, status=entry.status)
+    front = ["entry", "status", "fix"]
+    return out[front + [c for c in d.columns if c not in front]]
+
+
 _FIX_NE = re.compile(r"\[\[(.+?)\]\]")
 
 

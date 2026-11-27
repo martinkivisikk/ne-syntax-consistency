@@ -9,6 +9,7 @@ from ne_syntax_consistency.catalogue import (
     Scheme,
     Tok,
     entry_html,
+    entry_spans,
     entry_stats,
     ne_text,
     scheme_model,
@@ -155,3 +156,45 @@ def test_fix_stats_compares_fix_with_labels():
 
 def _stats0():
     return {"n_spans": 4, "share": 1.0, "n_labelled": 0}
+
+
+def test_entry_spans_selects_and_adds_fix():
+    spans = pd.DataFrame(
+        {
+            "text_id": [1, 2, 3],
+            "ne_index": [0, 1, 0],
+            "w1": list("abc"),
+            "w2": list("xyz"),
+            "g": list("aab"),
+        }
+    )
+    e = Entry(
+        "X",
+        "P",
+        "t",
+        "fix",
+        "",
+        "",
+        (),
+        Scheme(TOKS, ()),
+        Scheme(TOKS, ()),
+        select=lambda d: d["g"] == "a",
+        fix_nes=lambda r: [r["w1"], r["w2"]],
+    )
+    out = entry_spans(e, spans)
+    assert list(out.columns[:3]) == ["entry", "status", "fix"]
+    assert out["text_id"].tolist() == [1, 2]
+    assert out["fix"].tolist() == ["a | x", "b | y"]
+    flag = Entry(
+        "Y",
+        "P",
+        "t",
+        "flag",
+        "",
+        "",
+        (),
+        Scheme(TOKS, ()),
+        Scheme(TOKS, ()),
+        select=lambda d: d["g"] == "c",
+    )
+    assert entry_spans(flag, spans).empty
