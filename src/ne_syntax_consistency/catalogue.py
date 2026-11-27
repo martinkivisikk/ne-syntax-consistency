@@ -17,13 +17,15 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from ne_syntax_consistency.labelling import ARCS
 from ne_syntax_consistency.syntax_vis import Box, Row, SentenceModel, render_svg
 
 CHANGED = "#2b8a3e"  # colour of arcs the fix changes
 
 # what happens to the flagged spans of an entry
 STATUS = {
-    "fix": "fix rule: the action can be applied automatically",
+    "fix": "fix rule: the action can be applied automatically (how often it gives "
+    "the labelled boundaries is the entry's fix-check rate)",
     "flag": "flag only: inconsistent, but the fix needs a person or a lexicon",
     "exception": "exception: consistent as it is, do not flag",
 }
@@ -86,6 +88,9 @@ class Entry:
     after: Scheme
     select: Callable[[pd.DataFrame], pd.Series]
     notes: tuple[str, ...] = field(default=())
+    # NE texts the NE fix produces for one span (a row of the span table);
+    # None when the entry has no single automatic NE fix
+    fix_nes: Callable[[pd.Series], list[str]] | None = None
 
     def __post_init__(self) -> None:
         if self.status not in STATUS:
@@ -154,7 +159,19 @@ def entry_stats(entry: Entry, spans: pd.DataFrame, labels: pd.DataFrame) -> dict
     n = len(lab)
     k = int((lab["ne"] != "ok").sum())
     lo, hi = wilson(k, n)
+    arc = lab["arc"] if "arc" in lab else pd.Series(dtype=str)
+    # arc labels (labelling.ARCS): flat_ok = arc right, unclear left out
+    arc = arc[arc.fillna("").isin([a for a in ARCS if a != "unclear"])]
+    arc_k = int((arc != "flat_ok").sum())
+    arc_lo, arc_hi = wilson(arc_k, len(arc))
+    who = lab["annotator"].value_counts().to_dict() if "annotator" in lab else {}
     return {
+        "annotators": who,
+        "n_arc": len(arc),
+        "arc_errors": arc_k,
+        "arc_ci_low": arc_lo,
+        "arc_ci_high": arc_hi,
+        "arcs": arc.value_counts().to_dict(),
         "n_spans": int(mask.sum()),
         "share": mask.mean(),
         "n_labelled": n,
@@ -163,6 +180,59 @@ def entry_stats(entry: Entry, spans: pd.DataFrame, labels: pd.DataFrame) -> dict
         "ci_low": lo,
         "ci_high": hi,
         "labels": lab["ne"].value_counts().to_dict(),
+    }
+
+
+_FIX_NE = re.compile(r"\[\[(.+?)\]\]")
+
+
+def _norm(text: str) -> str:
+    """Compare NE texts without spaces (`A . H .` vs `A. H.`)."""
+    return re.sub(r"\s+", "", str(text))
+
+
+def gold_nes(row: pd.Series) -> set[str] | None:
+    """The NE texts a labelled span should have, types ignored.
+
+    ok/type: the span itself; not_ne: none; boundary: the `[[...]]` parts of
+    `ne_fix`. None when the label gives no boundaries (unclear, or a boundary
+    label without `[[...]]`).
+    """
+    ne = row["ne"]
+    if ne in ("ok", "type"):
+        return {_norm(row["ne_text"])}
+    if ne == "not_ne":
+        return set()
+    fix = row.get("ne_fix")
+    found = _FIX_NE.findall(fix) if ne == "boundary" and isinstance(fix, str) else []
+    return {_norm(t) for t in found} or None
+
+
+def fix_stats(entry: Entry, rows: pd.DataFrame) -> dict:
+    """How often the entry's NE fix gives the labelled boundaries.
+
+    `rows`: the entry's labelled spans joined with their span-table features
+    (whatever `entry.fix_nes` reads). Empty dict if the entry has no `fix_nes`.
+    """
+    if entry.fix_nes is None:
+        return {}
+    n, right, wrong = 0, 0, []
+    for _, r in rows.iterrows():
+        gold = gold_nes(r)
+        if gold is None:
+            continue
+        n += 1
+        if {_norm(t) for t in entry.fix_nes(r)} == gold:
+            right += 1
+        else:
+            wrong.append(r["ne_text"])
+    lo, hi = wilson(right, n)
+    return {
+        "n_fix": n,
+        "fix_right": right,
+        "fix_ci_low": lo,
+        "fix_ci_high": hi,
+        "fix_wrong": wrong,
     }
 
 
@@ -198,8 +268,29 @@ def entry_html(entry: Entry, stats: dict, examples: str = "") -> str:
             f"({stats['error_rate']:.0%}, 95% CI {stats['ci_low']:.0%}–"
             f"{stats['ci_high']:.0%}); labels: {labels}"
         )
+        if "Claude" in stats.get("annotators", {}):
+            who = ", ".join(f"{k} {v}" for k, v in stats["annotators"].items())
+            rate += f" (labelled by {who})"
     else:
         rate = "not labelled"
+    arc_row = ""
+    if stats.get("n_arc"):
+        arcs = ", ".join(f"{k} {v}" for k, v in sorted(stats["arcs"].items()))
+        arc_row = (
+            f"<tr><th>arc</th><td>{stats['arc_errors']}/{stats['n_arc']} wrong "
+            f"({stats['arc_errors'] / stats['n_arc']:.0%}, 95% CI "
+            f"{stats['arc_ci_low']:.0%}–{stats['arc_ci_high']:.0%}); "
+            f"labels: {arcs}</td></tr>"
+        )
+    fix_row = ""
+    if stats.get("n_fix"):
+        wrong = ", ".join(f"<code>{_e(t)}</code>" for t in stats["fix_wrong"])
+        fix_row = (
+            f"<tr><th>fix check</th><td>{stats['fix_right']}/{stats['n_fix']} right "
+            f"({stats['fix_right'] / stats['n_fix']:.0%}, 95% CI "
+            f"{stats['fix_ci_low']:.0%}–{stats['fix_ci_high']:.0%})"
+            f"{'; wrong: ' + wrong if wrong else ''}</td></tr>"
+        )
     notes = "".join(f"<li>{_code(n)}</li>" for n in entry.notes)
     return f"""
 <section class="entry {entry.status}" id="{_e(entry.id)}">
@@ -211,6 +302,8 @@ def entry_html(entry: Entry, stats: dict, examples: str = "") -> str:
 <tr><th>fix</th><td><ul>{actions}</ul></td></tr>
 <tr><th>size</th><td>{stats["n_spans"]:,} spans ({stats["share"]:.1%} of the pattern)</td></tr>
 <tr><th>labelled</th><td>{rate}</td></tr>
+{fix_row}
+{arc_row}
 </table>
 <div class="schemes">
 <figure><figcaption>before: {_e(ne_text(entry.before))}</figcaption>

@@ -8,6 +8,11 @@ closed at any time and resumes at the first unlabelled row.
 
 Multi-root example files (scripts/export_examples.py --by-roots) have a fourth
 label column, cause: why the span's words form several trees (CAUSES).
+
+Files with an `arc` column (e.g. the A2 sample from scripts/catalogue_sample.py)
+also judge one arc: the arc from the span's first word to its head, which the
+labeller names above the buttons. arc is one of ARCS; arc_fix gives the correct
+relation as `deprel -> head word` when arc is `other`.
 """
 
 import os
@@ -23,6 +28,9 @@ LABEL_COLUMNS = ("ne", "ne_fix", "note")
 CAUSE = "cause"
 # why a multi-root span has several roots (see labelling_guidelines.md)
 CAUSES = ("ne", "parse", "both", "unclear")
+ARC, ARC_FIX = "arc", "arc_fix"
+# is the arc from the span's first word to its head right (see the module doc)
+ARCS = ("flat_ok", "nmod_w2", "other", "unclear")
 # ne values that keep the span's boundaries: the words are one name
 _SAME_SPAN = ("ok", "type")
 CHECK = "CHECK: "
@@ -43,7 +51,7 @@ def load_labels(path: Path) -> pd.DataFrame:
     """The examples CSV with the label columns as strings ("" = empty)."""
     df = pd.read_csv(
         path,
-        dtype={c: str for c in (*LABEL_COLUMNS, CAUSE)},
+        dtype={c: str for c in (*LABEL_COLUMNS, CAUSE, ARC, ARC_FIX)},
         keep_default_na=False,
     )
     missing = [c for c in LABEL_COLUMNS if c not in df.columns]
@@ -74,17 +82,29 @@ def join_note(check: bool, text: str) -> str:
 
 
 def label_columns(df: pd.DataFrame) -> tuple[str, ...]:
-    """The label columns of this file: ne, ne_fix, note (+ cause if present)."""
-    return (*LABEL_COLUMNS, CAUSE) if CAUSE in df.columns else LABEL_COLUMNS
+    """The label columns of this file: ne, ne_fix, note (+ cause, arc, arc_fix
+    if present)."""
+    cols = LABEL_COLUMNS
+    if CAUSE in df.columns:
+        cols = (*cols, CAUSE)
+    if ARC in df.columns:
+        cols = (*cols, ARC, ARC_FIX)
+    return cols
 
 
 def problem(
-    ne: str | None, ne_fix: str, note: str, nertag: str, cause: str | None = ""
+    ne: str | None,
+    ne_fix: str,
+    note: str,
+    nertag: str,
+    cause: str | None = "",
+    arc: str | None = "",
+    arc_fix: str = "",
 ) -> str | None:
     """Why a label cannot be saved under the guidelines, or None if it can.
 
     cause="" means the file has no cause column (single-root examples); None
-    means it has one but nothing is chosen.
+    means it has one but nothing is chosen. The same holds for arc.
     """
     ne_fix = ne_fix.strip()
     if ne not in CODES:
@@ -101,6 +121,8 @@ def problem(
         return f"{ne}: ne_fix must be empty"
     if ne in ("not_ne", "unclear") and not split_note(note)[1].strip():
         return f"{ne}: give a short reason in note"
+    if arc != "" and (why := arc_problem(ne, arc, arc_fix)):
+        return why
     if cause == "":
         return None
     if cause not in CAUSES:
@@ -110,6 +132,28 @@ def problem(
     if ne == "boundary" and cause == "parse":
         return "boundary: the span is wrong, so cause is ne or both"
     return None
+
+
+def arc_problem(ne: str | None, arc: str | None, arc_fix: str) -> str | None:
+    """Checks of the arc columns (see the module doc)."""
+    arc_fix = arc_fix.strip()
+    if arc not in ARCS:
+        return "choose an arc value"
+    if arc == "other" and not arc_fix:
+        return "other: write the correct relation in arc_fix, e.g. nmod -> vald"
+    if arc != "other" and arc_fix:
+        return f"{arc}: arc_fix must be empty"
+    if arc == "flat_ok" and ne in _SAME_SPAN:
+        return f"flat_ok: the name continues left, so the span is cut (ne is not {ne})"
+    return None
+
+
+def judged_arc(record: dict, span: list[int]) -> str:
+    """`head —deprel→ word` for the span's first word (head is 1-based)."""
+    w = span[0]
+    h = record["head"][w]
+    head = record["words"][h - 1] if h else "ROOT"
+    return f"{head} —{record['deprel'][w]}→ {record['words'][w]}"
 
 
 def boundary_suggestion(ne_text: str, nertag: str) -> str:
@@ -179,6 +223,24 @@ class Labeller:
             ],
             style={"button_width": "90px"},
         )
+        self.arc_info = w.HTML()
+        self.arc = w.ToggleButtons(
+            options=ARCS,
+            value=None,
+            description="arc",
+            tooltips=[
+                "the flat arc to the previous word is right: one name",
+                "the first span word should be nmod of the second span word",
+                "another head or deprel: write it in arc_fix",
+                "cannot decide",
+            ],
+            style={"button_width": "90px"},
+        )
+        self.arc_fix = w.Text(
+            description="arc_fix",
+            placeholder="only for other: deprel -> head word",
+            layout=w.Layout(width="70%"),
+        )
         self.message = w.HTML()
         self.prev_button = w.Button(description="◀ prev", layout=w.Layout(width="90px"))
         self.next_button = w.Button(description="save ▶ next", button_style="primary")
@@ -204,6 +266,11 @@ class Labeller:
                 self.ne,
                 self.ne_fix,
                 *([self.cause] if CAUSE in self.columns else []),
+                *(
+                    [self.arc_info, self.arc, self.arc_fix]
+                    if ARC in self.columns
+                    else []
+                ),
                 w.HBox([self.note, self.check]),
                 self.message,
                 w.HBox(
@@ -236,15 +303,25 @@ class Labeller:
     def _save(self) -> bool:
         row = self.df.loc[self.i]
         note = join_note(self.check.value, self.note.value)
-        has_cause = CAUSE in self.columns
-        cause = self.cause.value if has_cause else ""
-        why = problem(self.ne.value, self.ne_fix.value, note, row["nertag"], cause)
+        cause = self.cause.value if CAUSE in self.columns else ""
+        has_arc = ARC in self.columns
+        arc = self.arc.value if has_arc else ""
+        arc_fix = self.arc_fix.value.strip() if has_arc else ""
+        why = problem(
+            self.ne.value, self.ne_fix.value, note, row["nertag"], cause, arc, arc_fix
+        )
         if why:
             self.message.value = f'<b style="color:#c0392b">Not saved: {why}</b>'
             return False
-        new = (self.ne.value, self.ne_fix.value.strip(), note)
-        if has_cause:
-            new = (*new, cause)
+        values = {
+            "ne": self.ne.value,
+            "ne_fix": self.ne_fix.value.strip(),
+            "note": note,
+            CAUSE: cause,
+            ARC: arc,
+            ARC_FIX: arc_fix,
+        }
+        new = tuple(values[c] for c in self.columns)
         if tuple(row[c] for c in self.columns) != new:
             for c, v in zip(self.columns, new):
                 self.df.at[self.i, c] = v
@@ -276,6 +353,8 @@ class Labeller:
         )
 
     def _draw(self) -> None:
+        import html
+
         from ne_syntax_consistency.viz import record_svg
 
         row = self.df.loc[self.i]
@@ -284,6 +363,11 @@ class Labeller:
             self.diagram.value = "<i>sentence not found in the sentence data</i>"
             return
         span = s["ne_words"][int(row["ne_index"])]
+        if ARC in self.columns:
+            self.arc_info.value = (
+                f"<div style='margin:6px 0'>judge the arc: <b>"
+                f"{html.escape(judged_arc(s, span))}</b></div>"
+            )
         size = None if self.whole.value else self.window_size
         svg = record_svg(s, span, size, self.style)
         self.diagram.value = f'<div style="overflow-x:auto">{svg}</div>'
@@ -328,6 +412,9 @@ class Labeller:
         self.check.value = check
         if CAUSE in self.columns:
             self.cause.value = row[CAUSE] or None
+        if ARC in self.columns:
+            self.arc.value = row[ARC] or None
+            self.arc_fix.value = row[ARC_FIX]
         self.goto.value = self.i + 1
         self.message.value = (
             "<b style='color:#27ae60'>all rows labelled</b>"

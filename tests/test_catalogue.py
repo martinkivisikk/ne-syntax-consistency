@@ -8,6 +8,7 @@ from ne_syntax_consistency.catalogue import (
     Entry,
     Scheme,
     Tok,
+    entry_html,
     entry_stats,
     ne_text,
     scheme_model,
@@ -65,6 +66,23 @@ def test_entry_stats_counts_only_selected_labels():
     e = Entry("x", "p", "t", "fix", "", "", (), s0, s0, lambda d: d["g"] == "a")
     st = entry_stats(e, spans, labels)
     assert (st["n_spans"], st["n_labelled"], st["n_errors"]) == (2, 2, 1)
+    assert st["n_arc"] == 0  # no arc column
+
+
+def test_entry_stats_arc_rate_leaves_out_unclear():
+    spans = pd.DataFrame({"text_id": [1, 2, 3, 4], "ne_index": [0] * 4})
+    labels = spans.assign(
+        ne=["ok", "ok", "boundary", "ok"],
+        arc=["nmod_w2", "other", "flat_ok", "unclear"],
+        annotator="Claude",
+    )
+    s0 = Scheme(TOKS, nes=())
+    e = Entry("x", "p", "t", "fix", "", "", (), s0, s0, lambda d: d["text_id"] > 0)
+    st = entry_stats(e, spans, labels)
+    assert (st["n_arc"], st["arc_errors"]) == (3, 2)
+    assert st["annotators"] == {"Claude": 4}
+    assert "arc</th><td>2/3 wrong" in entry_html(e, st)
+    assert "labelled by Claude 4" in entry_html(e, st)
 
 
 def test_loc_loc_entries_have_unique_ids():
@@ -83,3 +101,57 @@ def test_merge_right_tests_next_word(monkeypatch):
         }
     )
     assert cat.merge_right(d).tolist() == [True, True, False, True]
+
+
+def test_gold_nes_reads_boundaries_and_ignores_types():
+    from ne_syntax_consistency.catalogue import gold_nes
+
+    row = {"ne_text": "Tallinnas Sakala", "ne_fix": ""}
+    assert gold_nes({**row, "ne": "ok"}) == {"TallinnasSakala"}
+    assert gold_nes({**row, "ne": "type", "ne_fix": "ORG"}) == {"TallinnasSakala"}
+    assert gold_nes({**row, "ne": "not_ne"}) == set()
+    fix = "[[Tallinnas]] LOC / [[Sakala keskuses]] ORG"
+    assert gold_nes({**row, "ne": "boundary", "ne_fix": fix}) == {
+        "Tallinnas",
+        "Sakalakeskuses",
+    }
+    assert gold_nes({**row, "ne": "boundary", "ne_fix": "?"}) is None
+    assert gold_nes({**row, "ne": "unclear"}) is None
+
+
+def test_fix_stats_compares_fix_with_labels():
+    from ne_syntax_consistency.catalogue import fix_stats
+
+    rows = pd.DataFrame(
+        {
+            "ne_text": ["USA-s Vermontis", "Moskva Spartakisse", "Eesti Vene", "X Y"],
+            "w1": ["USA-s", "Moskva", "Eesti", "X"],
+            "w2": ["Vermontis", "Spartakisse", "Vene", "Y"],
+            "ne": ["boundary", "type", "boundary", "unclear"],
+            "ne_fix": ["[[USA-s]] LOC / [[Vermontis]] LOC", "ORG", "[[Eesti]] LOC", ""],
+        }
+    )
+    s0 = Scheme(TOKS, nes=())
+    e = Entry("x", "p", "t", "fix", "", "", (), s0, s0, lambda d: d["ne"] != "")
+    assert fix_stats(e, rows) == {}
+    e = Entry(
+        "x",
+        "p",
+        "t",
+        "fix",
+        "",
+        "",
+        (),
+        s0,
+        s0,
+        lambda d: d["ne"] != "",
+        fix_nes=lambda r: [r["w1"], r["w2"]],
+    )
+    st = fix_stats(e, rows)
+    assert (st["n_fix"], st["fix_right"]) == (3, 1)
+    assert st["fix_wrong"] == ["Moskva Spartakisse", "Eesti Vene"]
+    assert "fix check</th><td>1/3 right" in entry_html(e, {**_stats0(), **st})
+
+
+def _stats0():
+    return {"n_spans": 4, "share": 1.0, "n_labelled": 0}

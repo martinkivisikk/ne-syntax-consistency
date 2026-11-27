@@ -77,3 +77,40 @@ def test_cause_column_roundtrip(tmp_path):
     assert label_columns(back) == ("ne", "ne_fix", "note", "cause")
     assert back["cause"].tolist() == ["parse"]
     assert label_columns(back.drop(columns="cause")) == ("ne", "ne_fix", "note")
+
+
+def test_problem_checks_arc_only_in_arc_files():
+    # no arc column: arc is not asked for
+    assert problem("ok", "", "", "LOC") is None
+    assert problem("ok", "", "", "LOC", arc=None) == "choose an arc value"
+    assert problem("ok", "", "", "LOC", arc="nmod_w2") is None
+    assert problem("ok", "", "", "LOC", arc="other") is not None  # needs arc_fix
+    assert problem("ok", "", "", "LOC", arc="other", arc_fix="nmod -> X") is None
+    assert problem("ok", "", "", "LOC", arc="nmod_w2", arc_fix="x") is not None
+    # a right flat to the previous word means the span is cut
+    assert problem("ok", "", "", "LOC", arc="flat_ok") is not None
+    assert problem("type", "ORG", "", "LOC", arc="flat_ok") is not None
+    assert problem("boundary", "[[A B C]] LOC", "", "LOC", arc="flat_ok") is None
+    # the ne check comes first
+    assert problem(None, "", "", "LOC", arc=None) == "choose an ne value"
+
+
+def test_arc_columns_roundtrip_and_judged_arc(tmp_path):
+    from ne_syntax_consistency.labelling import judged_arc, label_columns
+
+    path = tmp_path / "ex.csv"
+    df = pd.DataFrame(
+        {"ne": [""], "ne_fix": [""], "note": [""], "arc": [""], "arc_fix": [""]}
+    )
+    save_labels(df, path)
+    back = load_labels(path)
+    assert label_columns(back) == ("ne", "ne_fix", "note", "arc", "arc_fix")
+    assert back["arc"].tolist() == [""]
+
+    record = {
+        "words": ["Tartumaa", "Kambja", "vald", "katsetab"],
+        "head": [4, 1, 4, 0],
+        "deprel": ["nsubj", "flat", "nsubj", "root"],
+    }
+    assert judged_arc(record, [1, 2]) == "Tartumaa —flat→ Kambja"
+    assert judged_arc(record, [3]) == "ROOT —root→ katsetab"
