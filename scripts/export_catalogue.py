@@ -267,7 +267,7 @@ def summary_html(entries, stats) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, default=OUT)
-    parser.add_argument("--n-examples", type=int, default=4, help="per entry")
+    parser.add_argument("--n-examples", type=int, default=10, help="per entry")
     parser.add_argument("--spans", type=Path, default=SPANS)
     args = parser.parse_args()
 

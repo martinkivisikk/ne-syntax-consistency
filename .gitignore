@@ -13,6 +13,7 @@ wheels/
 .env
 data/*
 !data/place_terms/
+!data/title_terms/
 pgpass.txt
 *.parquet
 *.csv
